@@ -25,6 +25,7 @@ class PartyFacts:
     nationality: Optional[str] = None
     city: Optional[str] = None
     identifiers: list[dict] = field(default_factory=list)   # [{"type": "PASSPORT", "value": "Z123"}]
+    from_customer: bool = False                             # True: taken from our customer record, not just the payment
 
 
 def _clean(value: Optional[str]) -> str:
@@ -66,12 +67,12 @@ def compare_attributes(listed_entry: dict, facts: PartyFacts) -> dict:
     }
 
 
-def facts_for_hit(hit_field_id: Optional[str], parsed_message: dict, customer: dict) -> PartyFacts:
+def facts_for_hit(hit_field_id: Optional[str], parsed_message: dict, customers: list[dict]) -> PartyFacts:
     """
     Find out who the hit is about, using only data that is already in the request.
       1. the hit points at a field (f3); the field has a role (CREDITOR)
       2. the message has a party with that role: its address gives city and country, its identifiers give DOB / ids
-      3. if that party is OUR customer (same name), the customer record is more reliable: it wins
+      3. if that party is one of OUR customers (same name), its customer record is more reliable: it wins
     The address COUNTRY is used as the nationality of the party (the message has nothing better).
     """
     role = None
@@ -90,7 +91,8 @@ def facts_for_hit(hit_field_id: Optional[str], parsed_message: dict, customer: d
         city=address.get("city"),
         identifiers=[i for i in ids if i.get("type") not in ("DOB", "PLACE_OF_BIRTH", "COUNTRY_OF_BIRTH", "ADDITIONAL")],
     )
-    if customer.get("found") and _clean(customer.get("name")) == _clean(facts.name):
+    customer = next((c for c in customers if c.get("found") and _clean(c.get("name")) and _clean(c.get("name")) == _clean(facts.name)), None)
+    if customer is not None:
         facts = PartyFacts(
             name=facts.name,
             dob=customer.get("dob") or facts.dob,
@@ -98,5 +100,6 @@ def facts_for_hit(hit_field_id: Optional[str], parsed_message: dict, customer: d
             city=customer.get("city") or facts.city,
             identifiers=[{"type": i.get("scheme") or i.get("type"), "value": i.get("value")}
                          for i in customer.get("identifiers") or []] or facts.identifiers,
+            from_customer=True,
         )
     return facts

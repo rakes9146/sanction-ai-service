@@ -23,12 +23,14 @@ import structlog
 
 from ai_service.checks.attribute_compare import UNKNOWN, compare_attributes, compare_value, facts_for_hit
 from ai_service.checks.evidence import evidence_found
+from ai_service.checks.explain import explain, name_comparisons
 from ai_service.checks.floors import highest_floor_level, union
 from ai_service.checks.ownership import listed_owners
 from ai_service.checks.qa_sampling import is_qa_sample
 from ai_service.checks.scoring import (aligned_name_similarity, band_for, effective_band, location_score, name_hit_score)
 from ai_service.graph.state import AlertState, Deps
 from ai_service.llm.base import L1Request, L2Request
+from ai_service.llm.prompts import RULE_MEANING
 from ai_service.models import (L1_FIELD_BY_CHECK, AiRequestPayload, L1Output, L2Output, LLMSchemaError)
 
 log = structlog.get_logger()
@@ -79,11 +81,11 @@ class Nodes:
 
         # PA-02: for every NAME hit compare DOB / nationality / city / identifiers with the listed person (code, not AI)
         name_rules = set(rules.scoring["name_rules"])
-        customer = payload.customer.model_dump()
+        customers = payload.known_customers()
         table = []
         for hit in payload.alert.hits:
             if hit.rule_id in name_rules:
-                row = compare_attributes(hit.list_entry or {}, facts_for_hit(hit.field_id, parsed, customer))
+                row = compare_attributes(hit.list_entry or {}, facts_for_hit(hit.field_id, parsed, customers))
                 table.append({"hit_id": hit.hit_id, **row})
         audit = _add(audit, "AI_PREPARED", name_hits=len(table), floors=floors, security_event=security_event)
         return {"texts": texts, "all_texts": all_texts, "floors": floors, "security_event": security_event,
@@ -324,10 +326,17 @@ class Nodes:
         customer = None
         if payload.customer.found:
             customer = {"business": payload.customer.kyc_business, "nic_code": payload.customer.nic_code}
+        compared = {c["hit_id"]: c for c in name_comparisons(payload, state.get("attribute_table", []))}
+        scores = {s["hit_id"]: s["score"] for s in state.get("hit_scores", [])}
         request = L2Request(
             questions=sorted(questions), hit_types=sorted({h.rule_id for h in payload.alert.hits}),
             facts=l1.model_dump(exclude_none=True, exclude_defaults=True), clauses=state["clauses"], texts=state["texts"],
-            customer=customer, prior_decisions=state.get("prior_decisions", []), alert_score=state["alert_score"], floors=state["floors"])
+            customer=customer, prior_decisions=state.get("prior_decisions", []), alert_score=state["alert_score"], floors=state["floors"],
+            hits=[{"rule_id": h.rule_id, "meaning": RULE_MEANING.get(h.rule_id, ""), "severity": h.severity, "field": h.field_path,
+                   "value": h.original_value, "watchlist_entry": h.watchlist_entry_id, "score": scores.get(h.hit_id),
+                   **({"listed_name": compared[h.hit_id]["listed_name"], "name_similarity": h.similarity,
+                       "compared_using": compared[h.hit_id]["source"], "comparison": compared[h.hit_id]["attributes"]}
+                      if h.hit_id in compared else {})} for h in payload.alert.hits])
         try:
             output, usage = self.d.llm.reason(request)
         except LLMSchemaError:
@@ -388,12 +397,22 @@ class Nodes:
         if "G-06" in floors:
             blocked.append("G-06 (AI output was invalid)")
 
-        gate = {"schema_valid": True, "clauses_exist": clauses_exist, "quotes_verified": quotes_ok, "rfi_text_clean": rfi_clean,
+        # code outranks the model: a release recommendation next to a HARD hit / L3 floor / L3 band is wrong, so it is replaced
+        hard = any(h.severity == "HARD" for h in payload.alert.hits) or any(h.get("severity") == "HARD" for h in state.get("rescreen_hits", []))
+        must_hold = hard or highest_floor_level(floors, self.d.rules.floors) == "L3" or state["effective_band"] == "L3"
+        overridden = must_hold and l2.recommendation == "RECOMMEND_RELEASE"
+        if overridden:
+            why = ", ".join(f for f in floors if self.d.rules.floors["floors"].get(f) == "L3") or "band L3"
+            l2 = l2.model_copy(update={"recommendation": "RECOMMEND_RFI", "rationale":
+                f"[Code override: the AI suggested release, but this payment has a hard hit / L3 safety floor ({why}) and must be decided by a person.] {l2.rationale}"})
+            log.warning("ai recommended release on a held payment; replaced by code", payment_id=state.get("payment_id"), floors=floors)
+
+        gate = {"recommendation_overridden": overridden, "schema_valid": True, "clauses_exist": clauses_exist, "quotes_verified": quotes_ok, "rfi_text_clean": rfi_clean,
                 "ownership_listed": owners, "clear_allowed": not blocked, "clear_blocked_by": blocked}
         new_floors = floors if (clauses_exist and quotes_ok) else union(floors, [self.d.rules.floors["from_ai"]["output_invalid"]])   # G-06
         route = "AUTO_CLEARED" if not blocked else "L3"
         action = "AI_GATE_PASSED" if (clauses_exist and quotes_ok and rfi_clean) else "AI_GATE_FAILED"
-        return {"gate": gate, "proposed_route": route, "floors": new_floors, "audit": _add(state.get("audit", []), action, **{k: v for k, v in gate.items() if k != "ownership_listed"})}
+        return {"l2": l2, "gate": gate, "proposed_route": route, "floors": new_floors, "audit": _add(state.get("audit", []), action, **{k: v for k, v in gate.items() if k != "ownership_listed"})}
 
     @staticmethod
     def _rfi_text_is_clean(text: str | None, payload: AiRequestPayload) -> bool:
@@ -458,7 +477,7 @@ class Nodes:
             "attribute_table": state.get("attribute_table", []),
             "l1": self._l1_block(state) if l1_ran and not failed else None,
             "l2": self._l2_block(state) if l2 is not None else None,
-            "case_pack": self._case_pack(state) if l2 is not None else None,
+            "case_pack": None if failed else self._case_pack(state, route),
             "versions": self._versions(state, l2 is not None),
             "errors": errors,
         }
@@ -494,12 +513,18 @@ class Nodes:
                 "ownership": [o.model_dump() for o in l2.ownership], "prior_alert": l2.prior_alert.model_dump() if l2.prior_alert else None,
                 "recommendation": l2.recommendation, "rationale": l2.rationale, "gate": state.get("gate", {})}
 
-    @staticmethod
-    def _case_pack(state: AlertState) -> dict:
-        l2: L2Output = state["l2"]
+    def _case_pack(self, state: AlertState, route: str) -> dict:
+        """What a person reads about this result. Written for every completed result, also a clear that stopped at L1."""
+        l2: L2Output | None = state.get("l2")
+        limit_clause = self.d.retriever.clause_text("SCP-8.1") if l2 is None else None
+        facts = explain(state, self.d.rules, route, limit_clause)
+        if l2 is None:
+            return {"summary": facts, "recommendation": None,
+                    "cited_clauses": [{"clause_id": "SCP-8.1", "text": limit_clause}] if limit_clause else [],
+                    "draft_rfi": None, "draft_notice": None}
         text = {c["clause_id"]: c["text"] for c in state.get("clauses", [])}
         is_rfi = l2.recommendation == "RECOMMEND_RFI"
-        return {"summary": l2.rationale, "recommendation": l2.recommendation,
+        return {"summary": f"AI REASONING (L2)\n{l2.rationale}\n\n{facts}", "recommendation": l2.recommendation,
                 "cited_clauses": [{"clause_id": c, "text": text.get(c, "")} for c in l2.cited_clause_ids],
                 "draft_rfi": l2.draft_text if is_rfi else None, "draft_notice": None if is_rfi else l2.draft_text}
 

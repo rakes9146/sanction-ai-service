@@ -34,7 +34,12 @@ def test_tc02_different_person_is_auto_cleared_at_l1():
     assert llm.l1_calls == 1 and llm.l2_calls == 0        # exactly one model call
     assert set(llm.last_l1.checks) == {"L1-02", "L1-03", "L1-08", "L1-09"}      # only the switched-on questions
     assert r["l1"]["checks_run"] == ["L1-02", "L1-03", "L1-08", "L1-09"]
-    assert r["l2"] is None and r["case_pack"] is None
+    assert r["l2"] is None
+    pack = r["case_pack"]                                        # a clear that stops at L1 is still explained in full
+    assert pack["recommendation"] is None and pack["draft_rfi"] is None
+    for heading in ("DECISION", "PAYMENT", "NAME MATCH", "LIMITS AND POLICY", "CONCLUSION"):
+        assert heading in pack["summary"]
+    assert "Released automatically by AI L1" in pack["summary"] and "DIFFERENT" in pack["summary"] and "Score for" in pack["summary"]
 
 
 def test_tc04_tehran_street_has_floor_g03_so_it_goes_to_l2_then_l3_with_an_rfi_draft():
