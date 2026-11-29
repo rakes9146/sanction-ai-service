@@ -46,6 +46,7 @@ def test_reasoning_models_get_no_temperature_argument():
     from ai_service.llm.openai_llm import _temperature_arg
 
     assert _temperature_arg("gpt-5", 0.0) == {}
+    assert _temperature_arg("gpt-6-luna", 0.0) == {}
     assert _temperature_arg("o3-mini", 0.0) == {}
     assert _temperature_arg("gpt-4.1", 0.0) == {"temperature": 0.0}
 

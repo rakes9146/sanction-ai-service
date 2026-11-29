@@ -84,6 +84,10 @@ class PolicyRetriever:
         """Every clause id in the CURRENT policy version. The gate checks cited ids against this."""
         return {p["clause_id"] for p in self._store.all_payloads().values()}
 
+    def clause_text(self, clause_id: str) -> Optional[str]:
+        """The text of one clause of the current policy, or None."""
+        return next((p["text"] for p in self._store.all_payloads().values() if p["clause_id"] == clause_id), None)
+
     def version(self) -> str:
         payloads = list(self._store.all_payloads().values())
         return payloads[0]["version"] if payloads else "NO_POLICY_LOADED"

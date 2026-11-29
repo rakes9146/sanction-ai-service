@@ -42,6 +42,7 @@ class L2Request:
     prior_decisions: list[dict] = field(default_factory=list)   # up to 3 earlier decisions on the same party + list entry
     alert_score: float = 0.0           # for the model's context only; it cannot change it
     floors: list[str] = field(default_factory=list)
+    hits: list[dict] = field(default_factory=list)   # every hit with its rule, severity, field and meaning, so the model sees WHY it is held
 
 
 class LLM(ABC):

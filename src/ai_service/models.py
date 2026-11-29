@@ -86,7 +86,12 @@ class AiRequestPayload(BaseModel):
     ai_kill_switch: bool = False
     alert: Alert
     untrusted_message: dict                                   # {"note": ..., "parsed_message": {...masked...}}
-    customer: Customer = Field(default_factory=Customer)
+    customer: Customer = Field(default_factory=Customer)        # the one behind a hit, if it is ours
+    customers: list[Customer] = Field(default_factory=list)     # every party of this payment that is our customer
+
+    def known_customers(self) -> list[dict]:
+        """All customer records we were given, the main one first."""
+        return [c.model_dump() for c in [self.customer, *self.customers] if c.found]
 
 
 # =====================================================================================================================
@@ -228,7 +233,7 @@ class L2Output(BaseModel):
     ownership: list[OwnershipStatement] = Field(default_factory=list)
     prior_alert: Optional[PriorAlert] = None
     recommendation: Literal["RECOMMEND_RELEASE", "RECOMMEND_RFI", "RECOMMEND_REJECT", "RECOMMEND_BLOCK"]
-    rationale: str                                               # at most 120 words
+    rationale: str                                               # 120 to 250 words: payment, name gap, comparison, score, policy, why
     quotes: list[str] = Field(default_factory=list)              # exact quotes from the payment used in the rationale
     draft_text: Optional[str] = None                             # L2-06: draft RFI / notice, without list names or reasons
 

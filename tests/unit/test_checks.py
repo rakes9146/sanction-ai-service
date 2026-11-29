@@ -45,13 +45,13 @@ PARSED = {"screenable_fields": [{"field_id": "f3", "role": "CREDITOR"}],
 
 
 def test_facts_come_from_the_message_party_and_the_customer_wins_when_it_is_the_same_person():
-    facts = facts_for_hit("f3", PARSED, {"found": False})
+    facts = facts_for_hit("f3", PARSED, [{"found": False}])
     assert (facts.dob, facts.nationality, facts.city) == ("1990-01-01", "IN", "Pune")
     customer = {"found": True, "name": "MOHD ABDUL HAFIZ", "dob": "1991-07-14", "nationality": "IN", "city": "Hyderabad", "identifiers": []}
-    assert facts_for_hit("f3", PARSED, customer).city == "Hyderabad"
+    assert facts_for_hit("f3", PARSED, [customer]).city == "Hyderabad"
     other = {**customer, "name": "Somebody Else"}
-    assert facts_for_hit("f3", PARSED, other).city == "Pune"       # a different person: the customer record is not used
-    assert facts_for_hit("f99", PARSED, {"found": False}) == PartyFacts()
+    assert facts_for_hit("f3", PARSED, [other]).city == "Pune"       # a different person: the customer record is not used
+    assert facts_for_hit("f99", PARSED, []) == PartyFacts()
 
 
 # ---- RC-02 evidence ------------------------------------------------------------------------------------------------------

@@ -282,3 +282,37 @@ def test_qa_sample_flag_on_cleared_payments(percent, expected):
 def test_failed_results_are_never_qa_sampled_and_never_cleared():
     r = run(make_deps(ScriptedLLM(l1=[LLMUnavailable("x")]), ai_qa_percent=100), free_text_event(TEXT, "S2-R05", "x", floors=[]))["result"]
     assert r["qa_sample"] is False and r["proposed_route"] == "L3"
+
+
+def test_release_advice_on_a_restricted_ifsc_is_overridden_and_the_model_sees_the_hit():
+    """The case the reviewer screenshot showed: S1-R03 (restricted IFSC), clean text, AI says release -> code replaces it, route stays L3."""
+    event = free_text_event(TEXT, "S1-R03", "FICT0009901", floors=["G-01", "G-02"], fmt="NEFT", severity="HARD", entry_id="POC-IFSC-001")
+    llm = ScriptedLLM(l2=[L2Output(cited_clause_ids=["SCP-5.1"], recommendation="RECOMMEND_RELEASE", rationale="clean purpose", quotes=[])])
+    r = run(make_deps(llm), event)["result"]
+    assert r["proposed_route"] == "L3"
+    assert r["l2"]["recommendation"] == "RECOMMEND_RFI" and r["l2"]["gate"]["recommendation_overridden"] is True
+    assert r["case_pack"]["recommendation"] == "RECOMMEND_RFI" and "Code override" in r["case_pack"]["summary"]
+    seen = llm.last_l2                                                  # the model was shown the hit, the score and the floors
+    assert seen.hits and seen.hits[0]["rule_id"] == "S1-R03" and "IFSC" in seen.hits[0]["meaning"] and seen.hits[0]["severity"] == "HARD"
+    assert "G-02" in seen.floors and seen.alert_score == 1.0
+
+
+def test_the_l2_prompt_contains_hits_score_and_floors():
+    from ai_service.llm.prompts import render_l2
+    from ai_service.llm.base import L2Request
+    _, user = render_l2(L2Request(questions=["L2-05"], hit_types=["S1-R03"], facts={}, clauses=[], texts=[], alert_score=1.0,
+                                  floors=["G-02"], hits=[{"rule_id": "S1-R03", "meaning": "restricted IFSC", "severity": "HARD"}]))
+    assert "restricted IFSC" in user and "ALERT SCORE (computed by code): 1.0" in user and "G-02" in user
+
+
+def test_the_customer_record_of_the_flagged_party_is_used_even_when_the_payer_is_also_our_customer():
+    """L1-01: the payer is our customer too; the date of birth must come from the record of the party that raised the hit."""
+    from ai_service.checks.attribute_compare import facts_for_hit
+    parsed = {"screenable_fields": [{"field_id": "f2", "role": "CREDITOR"}],
+              "parties": [{"role": "CREDITOR", "name": "Mohd Abdul Hafiz", "address": {"city": "Delhi", "country": "IN"}}]}
+    payer = {"found": True, "name": "Sahyadri Textiles Pvt Ltd", "city": "Pune", "nationality": "IN"}
+    flagged = {"found": True, "name": "Mohd Abdul Hafiz", "dob": "1991-07-14", "city": "Hyderabad", "nationality": "IN"}
+    facts = facts_for_hit("f2", parsed, [payer, flagged])
+    assert facts.from_customer and facts.dob == "1991-07-14" and facts.city == "Hyderabad"
+    only_payer = facts_for_hit("f2", parsed, [payer])
+    assert not only_payer.from_customer and only_payer.dob is None and only_payer.city == "Delhi"

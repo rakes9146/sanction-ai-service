@@ -29,8 +29,8 @@ _TRANSIENT = (openai.RateLimitError, openai.APIConnectionError, openai.APITimeou
 
 
 def _temperature_arg(model: str, temperature: float) -> dict:
-    """gpt-5 and the o-series reasoning models only accept their default temperature: sending 0 gives HTTP 400, so we leave it out."""
-    reasoning = model.lower().startswith(("gpt-5", "o1", "o3", "o4"))
+    """gpt-5, gpt-6 and the o-series reasoning models only accept their default temperature: sending 0 gives HTTP 400, so we leave it out."""
+    reasoning = model.lower().startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
     return {} if reasoning else {"temperature": temperature}
 
 
