@@ -11,12 +11,13 @@ New to Python? A TypedDict is a dict whose keys and value types are written down
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Protocol, TypedDict
 
 from ai_service.config import Rules, Settings
 from ai_service.llm.base import LLM
 from ai_service.models import AiRequestPayload, L1Output, L2Output
+from ai_service.watchlist_rag.lookup import NoWatchlist, Watchlist
 from ai_service.rag.retriever import PolicyRetriever
 
 
@@ -45,8 +46,13 @@ class AlertState(TypedDict, total=False):
     rescreen_items: list[dict]
     rescreen_hits: list[dict]       # new hits found by re-screening what the AI extracted
 
+    # ---- watchlist search (information only) ----
+    related_parties: list[dict]     # listed names similar to names the AI found; not matches
+    linked_parties: list[dict]      # published links of the listed parties that were hit
+
     # ---- score ----
     hit_scores: list[dict]
+    discarded_hits: list[dict]      # RC-06: name hits that are not a match once the name parts are compared: {hit_id, rule_id, reason}
     alert_score: float
     raw_band: str                   # band from the score alone
     effective_band: str             # strictest of raw band and all floors
@@ -103,3 +109,4 @@ class Deps:
     retriever: PolicyRetriever
     rescreener: Rescreener
     repo: Repo
+    watchlist: Watchlist = field(default_factory=NoWatchlist)

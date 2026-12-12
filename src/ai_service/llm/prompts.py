@@ -43,6 +43,7 @@ Rules:
   (2) which listed name each hit resembles and how the names differ; (3) the comparison of date of birth, country, city and identifiers, with both
   values, saying where our values came from; (4) the alert score and safety floors you were given; (5) what each cited policy clause requires and
   how it applies here; (6) why you recommend this step and what a person should still verify. Use only the facts given; if one is missing, say so.
+- Name a listed party with its list and number when given (for example OFAC 2674). Similar names from a search are not matches: never present them as one.
 - Never calculate ownership percentages; list the statements only.
 - Draft RFI or notice text must not mention list names, entries, scores, or the reasons the payment was flagged.
 - Output only the JSON object that matches the schema."""
@@ -82,6 +83,7 @@ FLOOR_MEANING = {
     "G-03": "L2: location word in text", "G-04": "L2: concealment or stripping", "G-05": "L3: injection / manipulation",
     "G-06": "L2: AI output invalid", "G-07": "L3: AI unavailable or re-screen unverified", "G-09": "L3: sanctioned place",
     "G-11": "L2: name in text, vessel, goods or dual-use",
+    "G-12": "L3: more listed parties matched than were reported",
 }
 
 
@@ -111,6 +113,8 @@ def render_l2(req: L2Request) -> tuple[str, str]:
     clauses = "\n".join(f"[{c['clause_id']}] {c['title']}: {c['text']}" for c in req.clauses)
     parts = [
         f"QUESTIONS TO ANSWER:\n{questions}",
+        *([f"THE PAYMENT (read by code from the message; these are facts, never say one of them is missing):\n"
+           f"{json.dumps(req.payment, ensure_ascii=False)}"] if req.payment else []),
         f"HIT TYPES: {', '.join(req.hit_types)}",
         f"HITS FROM THE SCREENING SERVICE (facts, not opinions):\n{json.dumps(req.hits, ensure_ascii=False, indent=1)}",
         f"ALERT SCORE (computed by code): {req.alert_score}\nSAFETY FLOORS: "
@@ -118,6 +122,13 @@ def render_l2(req: L2Request) -> tuple[str, str]:
         f"VERIFIED FACTS FROM THE READING STEP:\n{json.dumps(req.facts, ensure_ascii=False, indent=1)}",
         f"POLICY CLAUSES YOU MAY CITE:\n{clauses}",
     ]
+    if req.hits_not_shown:
+        parts.append(f"MORE HITS EXIST: {req.hits_not_shown} lower-scored hits are not shown above.")
+    if req.related_parties:
+        parts.append("SIMILAR LISTED NAMES FROM A WATCHLIST SEARCH (suggestions to check, NOT matches):\n"
+                     + json.dumps(req.related_parties, ensure_ascii=False, indent=1))
+    if req.linked_parties:
+        parts.append(f"PUBLISHED LINKS OF THE LISTED PARTIES HIT:\n{json.dumps(req.linked_parties, ensure_ascii=False, indent=1)}")
     if req.customer:
         parts.append(f"OUR CUSTOMER (KYC):\n{json.dumps(req.customer, ensure_ascii=False)}")
     if req.prior_decisions:

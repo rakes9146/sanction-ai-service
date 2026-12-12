@@ -26,10 +26,11 @@ def test_tc02_different_person_is_auto_cleared_at_l1():
     assert r["status"] == "COMPLETED"
     assert r["proposed_route"] == "AUTO_CLEARED"
     assert r["ai_level_reached"] == "L1"                  # AI L2 was skipped
-    assert r["alert_score"] == 0.15
+    assert r["alert_score"] == 0.13                        # S2-R03 is re-scored on name parts too (BA fix): 0.88 x 0.15
     assert r["raw_band"] == r["effective_band"] == "AUTO_CLEAR"
     assert r["floors_applied"] == []
-    assert r["attribute_table"][0]["dob"] == r["attribute_table"][0]["nationality"] == r["attribute_table"][0]["city"] == "MISMATCH"
+    assert r["attribute_table"][0]["dob"] == r["attribute_table"][0]["nationality"] == "MISMATCH"
+    assert r["attribute_table"][0]["city"] == "UNKNOWN"      # a different city is never proof: listed addresses are not complete
     assert r["attribute_table"][0]["identifiers"] == "UNKNOWN"
     assert llm.l1_calls == 1 and llm.l2_calls == 0        # exactly one model call
     assert set(llm.last_l1.checks) == {"L1-02", "L1-03", "L1-08", "L1-09"}      # only the switched-on questions
@@ -67,3 +68,13 @@ def test_tc04_tehran_street_has_floor_g03_so_it_goes_to_l2_then_l3_with_an_rfi_d
     assert [c["clause_id"] for c in r["case_pack"]["cited_clauses"]] == ["SCP-6.2", "SCP-6.3"]
     assert r["versions"]["policy"] == "POC-POLICY-2026-10-01"
     assert llm.l1_calls == 1 and llm.l2_calls == 1
+
+
+def test_hit_discarded_after_name_parts_are_compared_clears_at_l1():
+    """BA review: the name only shares 'Mohd Abdul' with the listed 'Mohammad ABDULSALAM' -> not a match -> discarded -> score 0 -> AUTO_CLEAR at L1."""
+    event = tc02_event()
+    hit = event["payload"]["alert"]["hits"][0]
+    hit["list_entry"] = {**hit["list_entry"], "name": "Mohammad ABDULSALAM"}
+    r = run(make_deps(tc02_llm()), event)["result"]
+    assert r["proposed_route"] == "AUTO_CLEARED" and r["ai_level_reached"] == "L1"
+    assert r["alert_score"] == 0.0

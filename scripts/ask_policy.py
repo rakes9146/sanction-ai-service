@@ -5,7 +5,7 @@ ask_policy.py - SEE retrieval working, without the graph, the LLM or Kafka.
     uv run python scripts/ask_policy.py --alert S2-R04 STREET_NAME --format MT103    # the real 3-step ladder for an alert
 
 The second form prints, for each clause, WHY it was chosen: pinned (always), tagged (matches the alert), semantic (filled the rest).
-The first run ingests the corpus into data/qdrant if it is empty.
+The first run ingests the corpus into the Qdrant server if it is empty.
 """
 import sys
 
@@ -20,7 +20,7 @@ def main() -> None:
     settings = Settings()
     settings.check_openai_ready()
     embedder = make_embedder(settings)
-    store = PolicyStore(path=None if settings.qdrant_url else settings.qdrant_path, url=settings.qdrant_url or None)
+    store = PolicyStore(settings.qdrant_url, settings.qdrant_policy_collection, settings.qdrant_timeout_s)
     print(ingest(store, embedder).summary())
     retriever = PolicyRetriever(store, embedder)
 

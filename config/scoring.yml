@@ -20,6 +20,17 @@ corroboration:
   two_or_more_mismatch: 0.15
   identifier_mismatch: 0.10        # an identifier is MISMATCH
 
+# Name re-check (RC-06). PROPOSED (BA review of the MOHAMMED ABDUL HAFIZ case): the BA must confirm.
+# A SOFT name hit is re-scored part by part (given name with given name, family with family) when the AI found the name parts.
+# If the re-scored similarity is below the screening threshold (checks.yml in sanction-check-service: fuzzy / variant 0.85) it is
+# not a match: the hit is DISCARDED (score 0), and shown as discarded. An exact listed name (S1-R01) is never re-scored or discarded.
+# A fuzzy hit that only matched a WEAK ALIAS is discarded too (OFAC marks weak aliases as unreliable for screening).
+# Set discard_below to 0 to switch the first rule off.
+name_recheck:
+  rescore_rules: [S2-R01, S2-R02, S2-R03]
+  discard_below: 0.85
+  discard_weak_alias_hits: true
+
 # Location score (RC-07), from the AI's reading of the place (L1-05) and the re-screen result:
 location:
   sanctioned_region_true: 0.90
@@ -31,3 +42,16 @@ name_rules: [S1-R01, S2-R01, S2-R02, S2-R03]            # similarity x corrobora
 full_score_rules: [S1-R02, S1-R03, S1-R04, S1-R06, S1-R07]   # score 1.0 (a list or format match)
 location_rules: [S2-R04]
 other_hit_score: 0.30    # S2-R05, S2-R07, S2-R08, S2-R09, S1-R05: their FLOOR (L2 / G-04) does the work
+
+# Dates of birth (checks/dates.py): "circa 1960" is read as 1960 plus or minus this many years. PROPOSED: compliance must confirm.
+dates:
+  circa_margin_years: 2
+
+# How much of a large result is written out or shown to the model (the highest scores first).
+limits:
+  hits_in_prompt: 15
+  matches_explained: 10
+
+# The policy clause that states when the AI may clear.
+policy:
+  clear_limit_clause: SCP-8.1

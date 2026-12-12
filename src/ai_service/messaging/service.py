@@ -42,6 +42,7 @@ from ai_service.rag.ingest import ingest
 from ai_service.rag.retriever import PolicyRetriever
 from ai_service.rag.store import PolicyStore
 from ai_service.repo import MemoryRepo, MongoRepo, party_key
+from ai_service.watchlist_rag.lookup import make_watchlist
 
 log = structlog.get_logger()
 _FAILURE_WORDS = ("FAILED", "INVALID", "GATE_FAILED", "EVIDENCE_DROPPED")
@@ -58,12 +59,13 @@ class AiService:
 
         # RAG: make sure the policy clauses are in the vector store (safe to repeat; see rag/ingest.py)
         self.embedder = make_embedder(settings)
-        self.store = PolicyStore(path=None if settings.qdrant_url else settings.qdrant_path, url=settings.qdrant_url or None)
+        self.store = PolicyStore(settings.qdrant_url, settings.qdrant_policy_collection, settings.qdrant_timeout_s)
         log.info("policy ingest", report=ingest(self.store, self.embedder).summary())
         self.retriever = PolicyRetriever(self.store, self.embedder)
 
         self.rescreen = RescreenClient(self.publisher, settings.rescreen_timeout_s)
-        self.deps = Deps(settings, self.rules, make_llm(settings), self.retriever, self.rescreen, self.repo)
+        self.deps = Deps(settings, self.rules, make_llm(settings), self.retriever, self.rescreen, self.repo,
+                         make_watchlist(settings))
         self.graph = build_graph(self.deps)
         self.pool = ThreadPoolExecutor(max_workers=settings.ai_max_concurrency, thread_name_prefix="alert")
 

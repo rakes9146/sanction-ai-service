@@ -1,8 +1,9 @@
 """Unit tests for the pure functions in ai_service/checks: no model, no database, no Kafka."""
 import pytest
 
-from ai_service.checks.attribute_compare import (MATCH, MISMATCH, UNKNOWN, PartyFacts, compare_attributes, compare_identifiers,
-                                                 compare_value, facts_for_hit)
+from ai_service.checks.attribute_compare import (MATCH, MISMATCH, UNKNOWN, PartyFacts, compare_attributes, compare_city,
+                                                 compare_dob, compare_identifiers, compare_nationality, facts_for_hit)
+from ai_service.checks.dates import period
 from ai_service.checks.evidence import collapse, evidence_found
 from ai_service.checks.floors import highest_floor_level, max_level, union
 from ai_service.checks.ownership import listed_owners, parse_percent
@@ -17,26 +18,56 @@ SCORING, FLOORS = RULES.scoring, RULES.floors
 
 
 # ---- PA-02 attribute compare --------------------------------------------------------------------------------------------
-def test_compare_value_match_mismatch_unknown():
-    assert compare_value("1968-03-21", "1968-03-21") == MATCH
-    assert compare_value("Mashhad", "mashhad ") == MATCH           # case and punctuation do not matter
-    assert compare_value("1968-03-21", "1991-07-14") == MISMATCH
-    assert compare_value(None, "IN") == UNKNOWN                    # one side missing is UNKNOWN, never a mismatch
-    assert compare_value("IN", "") == UNKNOWN
+@pytest.mark.parametrize("listed, ours, result", [
+    (["1968-03-21"], "1968-03-21", MATCH),
+    (["1968-03-21"], "1991-07-14", MISMATCH),
+    (["1960"], "1960-03-02", MATCH),                       # a listed year covers every day of it
+    (["1960"], "1991-07-14", MISMATCH),
+    (["1960-03"], "1960-03-31", MATCH),
+    (["circa 1960"], "1962-01-01", MATCH),                 # inside the "circa" margin
+    (["circa 1960"], "1963-01-01", MISMATCH),
+    (["1960 to 1965"], "1964-05-05", MATCH),
+    (["1960-01-01 to 1960-12-31"], "1971-01-01", MISMATCH),
+    (["1952-01-21", "1955-01-15"], "1955-01-15", MATCH),   # any of several listed dates
+    (["1952-01-21", "1955-01-15"], "1991-07-14", MISMATCH),
+    (["1952-01-21", "unknown"], "1991-07-14", UNKNOWN),    # one date cannot be read: we cannot rule the party out
+    (["1968-03-21"], "21/03/1968", UNKNOWN),
+    ([], "1991-07-14", UNKNOWN),
+    (["1968-03-21"], None, UNKNOWN),
+])
+def test_dates_of_birth(listed, ours, result):
+    assert compare_dob(listed, ours, 2) == result
 
 
-def test_compare_identifiers():
+def test_a_date_that_cannot_be_read_has_no_period():
+    assert period("30 Feb 1960", 2) is None and period("1960-02-30", 2) is None and period(None, 2) is None
+
+
+def test_nationality_is_different_only_when_it_differs_from_every_listed_code():
+    assert compare_nationality(["EG", "SD"], "SD") == MATCH
+    assert compare_nationality(["EG", "SD"], "IN") == MISMATCH
+    assert compare_nationality(["EG", "Region: Gaza"], "IN") == UNKNOWN   # a region cannot rule a party out
+    assert compare_nationality([], "IN") == UNKNOWN
+    assert compare_nationality(["EG"], None) == UNKNOWN
+
+
+def test_city_and_identifiers_can_match_but_never_differ():
+    assert compare_city(["12 Nile Road, Minya, Egypt"], "minya") == MATCH
+    assert compare_city(["Minya, Egypt"], "Pune") == UNKNOWN
+    assert compare_city(["Minyaville"], "Minya") == UNKNOWN                  # whole words only
     listed = [{"scheme": "PASSPORT", "value": "Z9876543"}]
     assert compare_identifiers(listed, [{"type": "PASSPORT", "value": "z 9876543"}]) == MATCH
-    assert compare_identifiers(listed, [{"type": "PASSPORT", "value": "A1111111"}]) == MISMATCH   # same kind, different number
-    assert compare_identifiers(listed, [{"type": "LEI", "value": "X"}]) == UNKNOWN                # nothing comparable
+    assert compare_identifiers(listed, [{"type": "PASSPORT", "value": "A1111111"}]) == UNKNOWN   # may hold several passports
     assert compare_identifiers([], [{"type": "PASSPORT", "value": "Z"}]) == UNKNOWN
 
 
 def test_compare_attributes_row():
     listed = {"dob": "1968-03-21", "nationality": "IR", "city": "Mashhad", "identifiers": []}
-    row = compare_attributes(listed, PartyFacts(dob="1991-07-14", nationality="IN", city="Hyderabad"))
-    assert row == {"dob": MISMATCH, "nationality": MISMATCH, "city": MISMATCH, "identifiers": UNKNOWN}
+    row = compare_attributes(listed, PartyFacts(dob="1991-07-14", nationality="IN", city="Hyderabad"), 2)
+    assert row == {"dob": MISMATCH, "nationality": MISMATCH, "city": UNKNOWN, "country": UNKNOWN, "identifiers": UNKNOWN}
+    several = {"dobs": ["1968", "1971-06-02"], "nationalities": ["IR", "IN"], "addresses": ["Hyderabad, India"]}
+    row = compare_attributes(several, PartyFacts(dob="1971-06-02", nationality="IN", city="Hyderabad"), 2)
+    assert row == {"dob": MATCH, "nationality": MATCH, "city": MATCH, "country": UNKNOWN, "identifiers": UNKNOWN}
 
 
 PARSED = {"screenable_fields": [{"field_id": "f3", "role": "CREDITOR"}],
@@ -46,7 +77,7 @@ PARSED = {"screenable_fields": [{"field_id": "f3", "role": "CREDITOR"}],
 
 def test_facts_come_from_the_message_party_and_the_customer_wins_when_it_is_the_same_person():
     facts = facts_for_hit("f3", PARSED, [{"found": False}])
-    assert (facts.dob, facts.nationality, facts.city) == ("1990-01-01", "IN", "Pune")
+    assert (facts.dob, facts.nationality, facts.city) == ("1990-01-01", None, "Pune")   # an address country is not a nationality
     customer = {"found": True, "name": "MOHD ABDUL HAFIZ", "dob": "1991-07-14", "nationality": "IN", "city": "Hyderabad", "identifiers": []}
     assert facts_for_hit("f3", PARSED, [customer]).city == "Hyderabad"
     other = {**customer, "name": "Somebody Else"}
@@ -134,3 +165,40 @@ def test_ownership_the_ai_lists_code_judges():
                   OwnershipStatement(owner="Ravi Kumar", owned="Y Ltd", evidence="e")]
     found = listed_owners(statements, ["Rostek Holdings Group"])
     assert [f["owner"] for f in found] == ["Rostek Holdings"] and found[0]["percent"] == 60.0
+
+
+# ---- country of the payment address (BA review: weak evidence, one attribute) ----------------------------------------------
+from ai_service.checks.attribute_compare import compare_country  # noqa: E402
+
+
+@pytest.mark.parametrize("nationalities, places, ours, result", [
+    (["YE"], ["Muscat, Oman"], "CA", MISMATCH),             # the BA case: Canada against Yemen / Oman
+    ([], ["Burma"], "IN", MISMATCH),                        # the exact-name sample: India against Burma
+    (["YE", "SY"], ["Raqqa, Syrian Arab Republic"], "SY", MATCH),
+    (["YE"], ["Dubai"], "CA", UNKNOWN),                     # a listed place that is not a country name: cannot tell
+    ([], [], "CA", UNKNOWN),                                # nothing listed
+    (["YE"], ["Muscat, Oman"], None, UNKNOWN),              # no country in the payment
+])
+def test_compare_country(nationalities, places, ours, result):
+    assert compare_country(nationalities, places, ours) == result
+
+
+def test_country_is_not_counted_twice_with_a_customer_nationality():
+    listed = {"nationalities": ["IR"], "addresses": ["Esfahan, Iran"]}
+    row = compare_attributes(listed, PartyFacts(nationality="IN", country="IN"), 2)
+    assert row["nationality"] == MISMATCH and row["country"] == UNKNOWN
+    row = compare_attributes(listed, PartyFacts(country="IN"), 2)
+    assert row["nationality"] == UNKNOWN and row["country"] == MISMATCH
+
+
+def test_country_mismatch_alone_gives_factor_045_and_city_is_found_in_address_lines():
+    row = {"dob": UNKNOWN, "nationality": UNKNOWN, "city": UNKNOWN, "country": MISMATCH, "identifiers": UNKNOWN}
+    assert corroboration_factor(row, SCORING) == 0.45
+    # an MT103 field 59 without a postcode has no separate city: the town is only in the address lines
+    assert compare_city(["Toronto, Canada"], None, "DEWAIS ROAD, IRANI CAFE, TORONTO") == MATCH
+
+
+def test_part_by_part_rescore_drops_the_ba_case_below_the_threshold():
+    # MOHAMMED ABDUL HAFIZ against "Mohammad ABDULSALAM": only the first name part fits
+    similarity = aligned_name_similarity("MOHAMMED ABDUL", "HAFIZ", "Mohammad ABDULSALAM")
+    assert similarity is not None and similarity < SCORING["name_recheck"]["discard_below"]

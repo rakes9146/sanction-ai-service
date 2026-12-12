@@ -32,7 +32,7 @@ def corroboration_factor(row: dict, cfg: dict) -> float:
         return c["identifier_match"]
     if row.get("identifiers") == MISMATCH:
         return c["identifier_mismatch"]
-    values = [row.get("dob"), row.get("nationality"), row.get("city"), row.get("identifiers")]
+    values = [row.get("dob"), row.get("nationality"), row.get("city"), row.get("country"), row.get("identifiers")]
     matches, mismatches = values.count(MATCH), values.count(MISMATCH)
     if matches and not mismatches:
         return c["match_no_mismatch"]

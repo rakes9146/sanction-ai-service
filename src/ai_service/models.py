@@ -41,7 +41,11 @@ class Hit(BaseModel):
     similarity: Optional[float] = None
     watchlist_entry_id: Optional[str] = None
     watchlist_version: Optional[str] = None
-    list_entry: Optional[dict] = None         # the listed person / company: name, dob, nationality, city, identifiers
+    list_entry: Optional[dict] = None         # the listed person / company: names, dates of birth, nationalities, identifiers
+    list_source: Optional[str] = None         # OFAC or UN
+    list_reference: Optional[str] = None      # the publisher's number of the listed party
+    listed_name: Optional[str] = None         # the listed name that matched
+    listed_name_kind: Optional[str] = None    # PRIMARY, ALIAS, ORIGINAL_SCRIPT or WEAK_ALIAS
     floor_hint: Optional[str] = None
 
 

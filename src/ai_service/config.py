@@ -100,7 +100,7 @@ class Settings(BaseSettings):
 
     # ---- switches ----
     ai_enabled: bool = True                  # False = kill switch: no LLM call, result FAILED/AI_KILL_SWITCH (orchestrator applies G-08)
-    ai_l2_may_clear: bool = True             # False = AI L2 never clears: every L2/L3 band goes to the officer
+    ai_l2_may_clear: bool = False            # only AI L1 may release; AI L2 explains and sends the payment to the officer
     ai_l2_may_clear_floor_l2: bool = False   # False = a payment with ANY floor is never cleared by the AI
     ai_qa_percent: int = -1                  # -1 = use config/qa.yml
     ai_max_concurrency: int = 4              # how many alerts are processed at the same time
@@ -110,8 +110,17 @@ class Settings(BaseSettings):
     kafka_bootstrap: str = "localhost:9092"
     mongo_uri: str = "mongodb://localhost:27017/?directConnection=true"
     mongo_db: str = "ai_db"
-    qdrant_path: str = "data/qdrant"         # embedded vector store, no container needed
-    qdrant_url: str = ""                     # set this to use a Qdrant server instead
+    qdrant_url: str = ""                     # the Qdrant server (docker: sanction-qdrant); empty = in memory, for tests only
+    qdrant_policy_collection: str = "policy_clauses"
+    qdrant_timeout_s: int = 10
+
+    # ---- watchlist search (RAG over the OFAC / UN lists, see watchlist_rag/lookup.py) ----
+    watchlist_search_enabled: bool = False   # on in application.yml; needs the OpenAI key and the released `watchlist` alias
+    watchlist_search_limit: int = 3          # suggestions per name
+    watchlist_search_max_names: int = 5      # names searched per payment
+    watchlist_search_min_similarity: float = 0.80
+    watchlist_mongo_db: str = "screening_db"
+    watchlist_embedding_dimensions: int = 1024
     server_port: int = 8083
     config_dir: Path = DEFAULT_CONFIG_DIR
 
