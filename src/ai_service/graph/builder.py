@@ -30,6 +30,7 @@ from ai_service.models import AiRequestPayload, LLMSchemaError, LLMUnavailable
 from ai_service.tracing import run_config
 
 log = structlog.get_logger()
+INTERNAL_ERROR = "AI_INTERNAL_ERROR"
 
 # the straight-line part: step -> the step that follows it
 NEXT_STEP = {
@@ -135,6 +136,9 @@ def run_alert(graph, deps: Deps, envelope: dict) -> AlertState:
         payload = AiRequestPayload.model_validate(envelope["payload"])
     except Exception:                                # noqa: BLE001 - any shape problem means "invalid request"
         return fail_fast(deps, envelope, "INVALID_REQUEST")
-    return graph.invoke({"envelope": envelope, "request": payload, "payment_id": envelope.get("payment_id", ""),
-                         "request_id": envelope.get("screening_request_id", "")},
-                        config=run_config(envelope))           # names the LangSmith trace; does nothing when tracing is off
+    state = graph.invoke({"envelope": envelope, "request": payload, "payment_id": envelope.get("payment_id", ""),
+                          "request_id": envelope.get("screening_request_id", "")},
+                         config=run_config(envelope))          # names the LangSmith trace; does nothing when tracing is off
+    if "result" not in state:                        # even the last step failed: still answer, so a person decides
+        return fail_fast(deps, envelope, INTERNAL_ERROR)
+    return state

@@ -42,7 +42,11 @@ class L2Request:
     prior_decisions: list[dict] = field(default_factory=list)   # up to 3 earlier decisions on the same party + list entry
     alert_score: float = 0.0           # for the model's context only; it cannot change it
     floors: list[str] = field(default_factory=list)
-    hits: list[dict] = field(default_factory=list)   # every hit with its rule, severity, field and meaning, so the model sees WHY it is held
+    hits: list[dict] = field(default_factory=list)   # the highest hits with rule, severity, field and meaning, so the model sees WHY it is held
+    hits_not_shown: int = 0
+    payment: dict = field(default_factory=dict)      # format, amount, currency, parties with city and country: read by code from the message
+    related_parties: list[dict] = field(default_factory=list)   # watchlist search suggestions, not matches
+    linked_parties: list[dict] = field(default_factory=list)    # published links of the listed parties hit
 
 
 class LLM(ABC):

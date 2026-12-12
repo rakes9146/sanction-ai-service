@@ -16,6 +16,7 @@ floors:
   G-08: L3    # AI kill switch
   G-09: L3    # AI says a location word is a sanctioned place (or its labels conflict)
   G-11: L2    # name in text, vessel/port marker, goods keyword, dual-use goods (L1-06)
+  G-12: L3    # screening left hits out (too many listed parties matched): they were not reviewed
 
 # What each AI finding turns into (RC-08)
 from_ai:

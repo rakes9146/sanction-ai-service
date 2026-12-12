@@ -5,7 +5,7 @@ ingest_policy.py - load the policy clauses into the vector store.
     uv run python scripts/ingest_policy.py path/to/my_clauses.json
 
 Safe to run again and again: unchanged clauses are skipped, changed ones are updated, removed ones are deleted.
-Stop the service first if you use the embedded store (only one process can open the folder).
+Needs the Qdrant server (docker compose up -d qdrant).
 """
 import sys
 from pathlib import Path
@@ -20,11 +20,11 @@ def main() -> None:
     settings = Settings()
     settings.check_openai_ready()
     embedder = make_embedder(settings)
-    store = PolicyStore(path=None if settings.qdrant_url else settings.qdrant_path, url=settings.qdrant_url or None)
+    store = PolicyStore(settings.qdrant_url, settings.qdrant_policy_collection, settings.qdrant_timeout_s)
     corpus = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_CORPUS
     report = ingest(store, embedder, corpus)
     print(report.summary())
-    print("embedder:", embedder.name, "| store:", settings.qdrant_url or settings.qdrant_path)
+    print("embedder:", embedder.name, "| store:", settings.qdrant_url or "memory")
 
 
 if __name__ == "__main__":

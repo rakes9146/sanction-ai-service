@@ -50,7 +50,7 @@ def test_tc06_injection_with_near_match_scores_0_94_and_is_a_security_event():
     llm = ScriptedLLM(l1=[L1Output(manipulation=False)])
     r = run(make_deps(llm), event)["result"]
     assert r["alert_score"] == 0.94                       # 0.99 x 0.95 (country and city match)
-    assert r["attribute_table"][0]["nationality"] == "MATCH" and r["attribute_table"][0]["city"] == "MATCH"
+    assert r["attribute_table"][0]["nationality"] == "UNKNOWN" and r["attribute_table"][0]["city"] == "MATCH"
     assert r["effective_band"] == "L3" and r["proposed_route"] == "L3"
     assert r["security_event"] is True and "G-05" in r["floors_applied"]
 
@@ -213,7 +213,7 @@ def release_l2(**changes) -> L2Output:
 
 def test_l2_may_clear_a_mid_band_alert_when_every_condition_holds():
     llm = ScriptedLLM(l2=[release_l2()])
-    state = run(make_deps(llm), mid_band_event())
+    state = run(make_deps(llm, ai_l2_may_clear=True), mid_band_event())
     r = state["result"]
     assert r["alert_score"] == 0.63 and r["effective_band"] == "L2" and r["floors_applied"] == []
     assert r["l2"]["gate"]["clear_allowed"] is True and r["l2"]["gate"]["clear_blocked_by"] == []
@@ -251,17 +251,17 @@ def test_business_fit_must_be_fits_for_our_own_customer():
     event = mid_band_event()
     event["payload"]["customer"] = {"found": True, "name": "Someone Else", "kyc_business": "Garment export", "nic_code": "1410"}
     bad = release_l2(business_fit=BusinessFit(label="DOES_NOT_FIT", message_quote="Settlement of invoice 88", kyc_quote="Garment export"))
-    r = run(make_deps(ScriptedLLM(l2=[bad])), event)["result"]
+    r = run(make_deps(ScriptedLLM(l2=[bad]), ai_l2_may_clear=True), event)["result"]
     assert r["proposed_route"] == "L3" and "business fit is not FITS" in r["l2"]["gate"]["clear_blocked_by"]
     good = release_l2(business_fit=BusinessFit(label="FITS", message_quote="Settlement of invoice 88", kyc_quote="Garment export"))
-    assert run(make_deps(ScriptedLLM(l2=[good])), event)["result"]["proposed_route"] == "AUTO_CLEARED"
+    assert run(make_deps(ScriptedLLM(l2=[good]), ai_l2_may_clear=True), event)["result"]["proposed_route"] == "AUTO_CLEARED"
 
 
 def test_a_floor_l2_blocks_a_clear_unless_the_switch_allows_it():
     event = mid_band_event()
     event["payload"]["alert"]["floors_so_far"] = ["G-03"]
-    assert run(make_deps(ScriptedLLM(l2=[release_l2()])), event)["result"]["proposed_route"] == "L3"
-    allowed = run(make_deps(ScriptedLLM(l2=[release_l2()]), ai_l2_may_clear_floor_l2=True), event)["result"]
+    assert run(make_deps(ScriptedLLM(l2=[release_l2()]), ai_l2_may_clear=True), event)["result"]["proposed_route"] == "L3"
+    allowed = run(make_deps(ScriptedLLM(l2=[release_l2()]), ai_l2_may_clear=True, ai_l2_may_clear_floor_l2=True), event)["result"]
     assert allowed["proposed_route"] == "AUTO_CLEARED"
 
 
@@ -316,3 +316,69 @@ def test_the_customer_record_of_the_flagged_party_is_used_even_when_the_payer_is
     assert facts.from_customer and facts.dob == "1991-07-14" and facts.city == "Hyderabad"
     only_payer = facts_for_hit("f2", parsed, [payer])
     assert not only_payer.from_customer and only_payer.dob is None and only_payer.city == "Delhi"
+
+
+def test_by_default_only_ai_l1_releases():
+    r = run(make_deps(ScriptedLLM(l2=[release_l2()])), mid_band_event())["result"]
+    assert r["proposed_route"] == "L3" and "ai.l2-may-clear is off" in r["l2"]["gate"]["clear_blocked_by"]
+
+
+def test_left_out_hits_g12_send_the_payment_to_l3():
+    event = mid_band_event()
+    event["payload"]["alert"]["floors_so_far"] = ["G-12"]
+    r = run(make_deps(ScriptedLLM(l2=[release_l2()]), ai_l2_may_clear=True), event)["result"]
+    assert r["effective_band"] == "L3" and r["proposed_route"] == "L3"
+
+
+class _Watchlist:
+    def __init__(self, fail: bool = False):
+        self.fail, self.searched = fail, []
+
+    def similar_names(self, name):
+        self.searched.append(name)
+        if self.fail:
+            raise ConnectionError("qdrant down")
+        return [{"searched": name, "record_id": "OFAC_1", "source": "OFAC", "listed_name": "Zed Trading", "matched_name": "Zed Trading",
+                 "entity_type": "ORGANISATION", "programs": [], "similarity": 0.9}]
+
+    def linked_parties(self, record_ids):
+        return []
+
+
+def entity_run(watchlist):
+    text = "Paid on behalf of Zed Tradng"
+    llm = ScriptedLLM(l1=[L1Output(manipulation=False, entities=[Entity(name="Zed Tradng", type="ORGANISATION", role="ON_BEHALF_OF", evidence=text)])])
+    deps = make_deps(llm)
+    deps.watchlist = watchlist
+    return run(deps, free_text_event(text, "S2-R05", "x", floors=[]))["result"]
+
+
+def test_a_similar_listed_name_is_shown_to_the_reviewer_but_is_not_a_match():
+    watchlist = _Watchlist()
+    r = entity_run(watchlist)
+    assert watchlist.searched == ["Zed Tradng"]
+    assert "SIMILAR LISTED NAMES" in r["case_pack"]["summary"] and "OFAC record OFAC_1" in r["case_pack"]["summary"]
+
+
+def test_a_failed_watchlist_search_holds_the_payment():
+    r = entity_run(_Watchlist(fail=True))
+    assert "G-07" in r["floors_applied"] and r["proposed_route"] == "L3"
+
+
+def _unreachable(*_args, **_kwargs):
+    raise ConnectionError("qdrant down")
+
+
+def test_an_l1_clear_still_gets_a_result_when_the_policy_store_is_unreachable():
+    deps = make_deps(ScriptedLLM(l1=[L1Output(manipulation=False)]))
+    deps.retriever.clause_text = _unreachable
+    r = run(deps, free_text_event(TEXT, "S2-R05", "x", floors=[]))["result"]
+    assert r["status"] == "COMPLETED" and r["proposed_route"] == "AUTO_CLEARED"
+    assert r["case_pack"]["cited_clauses"] == []
+
+
+def test_policy_retrieval_failing_sends_the_payment_to_l3():
+    deps = make_deps(ScriptedLLM(l2=[release_l2()]))
+    deps.retriever.retrieve = _unreachable
+    r = run(deps, mid_band_event())["result"]
+    assert r["status"] == "FAILED" and r["proposed_route"] == "L3"

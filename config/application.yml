@@ -21,3 +21,10 @@ langsmith:
   agent_environment: local
   # hide_inputs: true                   # switch these on if you ever trace real payment text
   # hide_outputs: true
+
+# Vector database (docker container sanction-qdrant): policy clauses and the OFAC / UN watchlist
+qdrant:
+  url: http://127.0.0.1:6335            # not localhost (IPv6 first costs seconds on Windows); containers use http://qdrant:6333 (QDRANT_URL in docker-compose.yml)
+
+watchlist:
+  search_enabled: true                  # suggest similar listed names for what AI L1 finds in the payment text
